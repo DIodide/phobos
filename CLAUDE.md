@@ -45,10 +45,15 @@ phobos/
 ├── turbo.json                # pipeline config: build, dev, preview, typecheck
 ├── tsconfig.base.json        # shared TS compiler options
 ├── apps/
+│   ├── voice-proxy/          # @phobos/voice-proxy — Hono server, holds ELEVENLABS_API_KEY
+│   │   └── src/
+│   │       ├── index.ts      # POST /tts (PCM stream), POST /sfx, GET /health
+│   │       ├── eleven.ts     # ElevenLabs HTTP wrappers
+│   │       └── env.ts
 │   └── web/                  # @phobos/web — browser game (Vite)
 │       ├── vite.config.ts
 │       ├── index.html
-│       ├── .env.example      # VITE_OPENAI_API_KEY, VITE_DEDALUS_*_URL
+│       ├── .env.example      # VITE_OPENAI_API_KEY, VITE_DEDALUS_*_URL, VITE_VOICE_PROXY_URL
 │       └── src/
 │           ├── main.ts              # Entry, wires everything together
 │           ├── game/
@@ -76,9 +81,26 @@ phobos/
 │               ├── titleScreen.ts   # "PHOBOS" title + webcam bg + click-to-start
 │               └── cornerBox.ts     # Top-right HUD: webcam, fear, BPM, agent log
 └── packages/
-    └── types/                # @phobos/types — shared interfaces (source-only, no build step)
-        └── src/index.ts      # GameScene, SceneConfig, BiosignalState, AgentLogEntry
+    ├── types/                # @phobos/types — shared interfaces (source-only)
+    │   └── src/index.ts      # GameScene, SceneConfig, BiosignalState, AgentLogEntry
+    └── voice/                # @phobos/voice — browser ElevenLabs engine (source-only)
+        └── src/
+            ├── voiceEngine.ts       # speak() streaming TTS + generateSFX/playSFX + cache + listener
+            ├── streamingDecoder.ts  # PCM 16-LE chunks → scheduled AudioBufferSourceNodes
+            ├── spatial.ts           # PannerNode HRTF + AudioListener updates
+            ├── client.ts            # fetch() wrapper for voice-proxy
+            └── types.ts             # Vec3, VoiceOptions, SFXOptions, etc.
 ```
+
+### Voice engine
+
+Real-time streaming TTS via ElevenLabs, with 3D spatialization built in.
+
+- Browser never holds the ElevenLabs key — all requests go through `apps/voice-proxy` (Hono on Node, `VITE_VOICE_PROXY_URL` → default `http://localhost:3001`).
+- TTS requests ask ElevenLabs for `pcm_22050` (raw 16-bit LE PCM) so chunks can be decoded and scheduled independently as they arrive. First-byte latency ~300-500ms; each chunk is appended to an `AudioBufferSourceNode` on a running playhead anchored to `audioCtx.currentTime + 100ms`.
+- `speak({ text, voiceId, position })` and `playSFX({ text, position, loop })` both connect through a `PannerNode` (HRTF, inverse distance model) when a position is given; the listener is updated from `engine.camera` each frame in `main.ts`.
+- Completed streams are cached as `AudioBuffer`s (LRU, 50 entries), so the same whisper replays instantly.
+- Press `V` in-game to fire a test line.
 
 Import shared types as `import type { BiosignalState } from '@phobos/types'`. The types package exports TS source directly (no `tsc` build); Vite/esbuild consume it natively and tsc resolves it through npm workspace symlinks.
 
